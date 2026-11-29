@@ -1,6 +1,6 @@
 # GLB Quick Look
 
-Quick Look extension to preview `.glb` / `.gltf` / `.fbx` 3D models, Blender `.blend` scenes, MagicaVoxel `.vox` files, `.spz` Gaussian splats and Jupyter `.ipynb` notebooks in the Finder (Space bar) and Spotlight.
+Quick Look extension to preview `.glb` / `.gltf` / `.fbx` 3D models, Blender `.blend` scenes, MagicaVoxel `.vox` files, `.spz` Gaussian splats, Jupyter `.ipynb` notebooks and Markdown `.md` documents in the Finder (Space bar) and Spotlight.
 Everything is rendered locally (three.js r147 and other libraries bundled in `Extension/js`, no network access).
 
 | Without GLB Quick Look | With GLB Quick Look |
@@ -18,6 +18,7 @@ Everything is rendered locally (three.js r147 and other libraries bundled in `Ex
 | `.vox` | MagicaVoxel | Pixel-art **sprite stacking** (one slice per layer): rotation, tilt, zoom, layer spacing, layer highlight |
 | `.spz` | Niantic SPZ v1–v3 Gaussian splats | WebGL 2 splat renderer with **Walk** (inside scenes, e.g. World Labs) and **Orbit** modes |
 | `.ipynb` | Jupyter notebook (nbformat 3 and 4) | Rendered notebook: markdown, highlighted code, outputs (text with ANSI colors, images, HTML tables, errors) |
+| `.md`, `.markdown` | Markdown (GitHub flavored) | Rendered document: outline sidebar, highlighted code blocks, tables, task lists, GitHub alerts, front matter, **Source** toggle |
 
 Not supported: Draco/meshopt-compressed glTF. `.usdz` is already previewed by macOS itself.
 
@@ -39,6 +40,8 @@ Not supported: Draco/meshopt-compressed glTF. `.usdz` is already previewed by ma
   Only the base color is rendered (higher-order spherical harmonics are ignored).
 - `Extension/notebook.html`: `.ipynb` viewer: markdown cells (via the bundled [marked](https://github.com/markedjs/marked), MIT), code cells with syntax highlighting and `In [n]` prompts, and outputs: streams (ANSI colors, progress bars collapsed to their final state), images, HTML (pandas tables, in a sandboxed iframe), errors with colored tracebacks. Toggle code / outputs from the top bar.
   A Content Security Policy blocks every script coming from the notebook, and HTML is sanitized. Not rendered: LaTeX math (shown as source), interactive widgets, remote images.
+- `Extension/markdown.html`: Markdown viewer (bundled marked, same CSP and sanitizing as the notebook viewer). Outline sidebar built from the headings, syntax highlighting for common languages and diffs, GitHub alerts (`> [!NOTE]`), YAML/TOML front matter shown as a table, raw **Source** toggle.
+  Not rendered: LaTeX math (shown as source), Mermaid diagrams (shown as code), remote images (no network), and images next to the file (the Quick Look sandbox only grants access to the previewed file; a placeholder shows their path).
 - `App/`: minimal host app (required to embed the extension). It also declares the types macOS doesn't know: `com.ephtracy.magicavoxel.vox`, `com.nianticlabs.spz`, `org.jupyter.ipynb`, and `org.blenderfoundation.blender.file` for Macs without Blender.
 
 ## Install

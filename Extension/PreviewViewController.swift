@@ -4,12 +4,27 @@ import WebKit
 
 /// Serves in-memory files at glbql://preview/<name>. Used for large files (.spz splats) so the
 /// model is fetched as binary instead of being inlined as base64 in the HTML.
+/// With `localDirectory` set, glbql://preview/local/<relative path> serves images next to the previewed file
+/// (Markdown), when the sandbox lets the extension read them.
 final class PreviewSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "glbql"
     var files: [String: (data: Data, mime: String)] = [:]
+    var localDirectory: URL?
+    static let imageTypes = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+                             "webp": "image/webp", "svg": "image/svg+xml", "bmp": "image/bmp", "ico": "image/x-icon",
+                             "avif": "image/avif", "heic": "image/heic", "tif": "image/tiff", "tiff": "image/tiff"]
+
+    /// Image next to the previewed file; only image extensions, never outside its folder tree
+    private func localFile(_ url: URL) -> (data: Data, mime: String)? {
+        guard let dir = localDirectory?.standardizedFileURL, url.pathComponents.count > 2, url.pathComponents[1] == "local" else { return nil }
+        let rel = url.pathComponents.dropFirst(2).joined(separator: "/")
+        let file = dir.appendingPathComponent(rel).standardizedFileURL
+        guard file.path.hasPrefix(dir.path + "/"), let mime = Self.imageTypes[file.pathExtension.lowercased()] else { return nil }
+        do { return (try Data(contentsOf: file), mime) } catch { previewLog("local image not readable: \(rel) (\(error.localizedDescription))"); return nil }
+    }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, let file = files[url.lastPathComponent] else {
+        guard let url = task.request.url, let file = files[url.lastPathComponent] ?? localFile(url) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
@@ -73,6 +88,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
                 }
                 return try String(contentsOf: u, encoding: .utf8)
             }
+            schemeHandler.localDirectory = nil
             switch url.pathExtension.lowercased() {
             case "spz":
                 // Gaussian splats: page and model served by the scheme handler (binary fetch, gunzip in the page)
@@ -89,6 +105,16 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
                     "marked.min.js": (try Data(contentsOf: marked), "application/javascript"),
                     "notebook.ipynb": (data, "application/json"),
                 ]
+                webView.load(URLRequest(url: URL(string: "\(PreviewSchemeHandler.scheme)://preview/index.html")!))
+            case "md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdtxt", "mdtext":
+                // Markdown: rendered with the bundled marked, CSP blocks scripts and remote content
+                guard let marked = bundle.url(forResource: "marked.min", withExtension: "js") else { throw CocoaError(.fileNoSuchFile) }
+                schemeHandler.files = [
+                    "index.html": (Data(try resource("markdown", "html").utf8), "text/html"),
+                    "marked.min.js": (try Data(contentsOf: marked), "application/javascript"),
+                    "document.md": (data, "text/markdown; charset=utf-8"),
+                ]
+                schemeHandler.localDirectory = url.deletingLastPathComponent()
                 webView.load(URLRequest(url: URL(string: "\(PreviewSchemeHandler.scheme)://preview/index.html")!))
             case "vox":
                 // MagicaVoxel -> sprite stacking viewer (2D canvas)
