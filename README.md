@@ -26,7 +26,7 @@ Not supported: Draco/meshopt-compressed glTF. `.usdz` is already previewed by ma
 
 - `Extension/PreviewViewController.swift`: loads the file and injects it into a WKWebView (large `.spz` and `.ipynb` files are served through a `glbql://` URL scheme handler instead of being inlined).
 - `Extension/viewer.html`: three.js viewer for `.glb`, `.gltf`, `.fbx` and `.blend` (auto-rotate, orbit, zoom) with a **Rig** panel:
-  - **Clips** (default when present): every baked clip with its own play/pause and timeline, so clips can play in parallel; speed and rest pose
+  - **Clips** (default when present): every baked clip with its own play/pause, timeline and editable time, so clips can play in parallel or hold a pose; speed and rest pose. Past 8 clips a search field filters the list (rigs with one clip per control); repeated clip names are numbered
   - **Bones**: per-bone X/Y/Z rotation sliders, skeleton overlay
   - **Blendshapes**: morph target sliders
   - FBX goes through the bundled three.js `FBXLoader` (+ fflate); its Phong materials are converted to PBR.

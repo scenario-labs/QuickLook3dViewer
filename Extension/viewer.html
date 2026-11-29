@@ -27,8 +27,12 @@
   #rig .tabs span{color:var(--muted);margin-left:3px}
   #rig .clipName{margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #rig .clipName span{color:var(--muted);margin-left:4px}
-  #rig .clipRow{display:grid;grid-template-columns:28px 1fr 46px;align-items:center;gap:6px;margin:2px 0 6px}
-  #rig .clipRow span{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+  #rig .clipRow{display:grid;grid-template-columns:28px 1fr 58px;align-items:center;gap:6px;margin:2px 0 6px}
+  #rig .clipRow input[type=number]{width:100%;box-sizing:border-box;font:12px -apple-system,sans-serif;text-align:right;font-variant-numeric:tabular-nums;color:var(--fg);background:transparent;border:1px solid transparent;border-radius:4px;padding:1px 3px;-moz-appearance:textfield}
+  #rig .clipRow input[type=number]:hover,#rig .clipRow input[type=number]:focus{border-color:var(--line)}
+  #rig .clipRow input[type=number]::-webkit-inner-spin-button{display:none}
+  #rig #clipList.scroll{max-height:340px;overflow-y:auto}
+  #rig .clipNone{color:var(--muted);padding:6px 0}
   #rig .mrow{display:grid;grid-template-columns:1fr 80px 30px;align-items:center;gap:6px;margin:3px 0}
   #rig .mrow div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #rig .mrow span{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
@@ -54,6 +58,7 @@
     <div class="bar"><button id="resetMorphs">Reset all</button></div>
   </div>
   <div id="paneClips">
+    <input type="search" id="clipFilter" placeholder="Search animations…" style="display:none">
     <div id="clipList"></div>
     <div class="bar"><button id="clipAll">Play all</button><label>Speed <select id="clipSpeed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label><button id="clipStop">Rest pose</button></div>
   </div>
@@ -253,18 +258,24 @@
       const mixer = new THREE.AnimationMixer(root);
       const list = $('clipList'), speed = $('clipSpeed'), allBtn = $('clipAll');
       // One row per clip, each with its own play/pause + timeline: clips can play in parallel
+      // Repeated names are numbered ("Walk (2)") so each row is told apart
+      const seen = {};
+      const names = clips.map((clip, i) => { const n = clip.name || ('clip_' + i); seen[n] = (seen[n] || 0) + 1; return seen[n] > 1 ? n + ' (' + seen[n] + ')' : n; });
       let items = [];
       items = clips.map((clip, i) => {
         const name = document.createElement('div'); name.className = 'clipName';
-        name.textContent = clip.name || ('clip_' + i); name.title = name.textContent;
+        name.textContent = names[i]; name.title = names[i];
         const dur = document.createElement('span'); dur.textContent = clip.duration.toFixed(2) + 's'; name.appendChild(dur);
         const row = document.createElement('div'); row.className = 'clipRow';
         const btn = document.createElement('button');
         const tl = document.createElement('input'); tl.type = 'range'; tl.min = 0; tl.max = clip.duration || 1; tl.step = 0.001; tl.value = 0;
-        const tv = document.createElement('span'); tv.textContent = '0.00s';
+        // Editable time (seconds): typing holds the clip at that time, like the slider
+        const tv = document.createElement('input'); tv.type = 'number'; tv.min = 0; tv.max = clip.duration || 1; tv.step = 0.01; tv.value = '0.00'; tv.title = 'Time (s)';
         row.append(btn, tl, tv); list.append(name, row);
         const action = mixer.clipAction(clip);
-        const it = {action, btn, tl, tv, playing: false};
+        const it = {action, btn, tl, tv, name, row, label: names[i].toLowerCase(), playing: false};
+        it.show = v => { name.style.display = row.style.display = v ? '' : 'none'; };
+        it.setTime = t => { tl.value = t; if (document.activeElement !== tv) tv.value = (+t).toFixed(2); };
         it.setPlaying = v => {
           it.playing = v; btn.textContent = v ? '❚❚' : '▶';
           if (v && !action.isScheduled()) action.reset().play();
@@ -272,19 +283,36 @@
           syncAll();
         };
         btn.onclick = () => it.setPlaying(!it.playing);
-        tl.addEventListener('input', () => {
+        const hold = t => {
           if (!action.isScheduled()) action.reset().play();
-          it.setPlaying(false); action.time = +tl.value;
-        });
+          it.setPlaying(false); action.time = Math.min(Math.max(t, 0), clip.duration || 0); it.setTime(action.time);
+        };
+        tl.addEventListener('input', () => hold(+tl.value));
+        // Only a typed value moves the clip: blur or Enter on an untouched box does nothing
+        let typed = false;
+        tv.addEventListener('input', () => { typed = true; });
+        const submit = () => { if (typed && tv.value !== '' && isFinite(+tv.value)) hold(+tv.value); typed = false; tv.value = (+tl.value).toFixed(2); };
+        tv.addEventListener('change', submit);
+        tv.addEventListener('keydown', e => { if (e.key === 'Enter') tv.blur(); else if (e.key === 'Escape') { typed = false; tv.value = (+tl.value).toFixed(2); tv.blur(); } });
         it.setPlaying(false);
         return it;
       });
+      // Past 8 clips: search by name, and the list scrolls inside the panel
+      if (items.length > 8) {
+        const filter = $('clipFilter'); filter.style.display = ''; list.classList.add('scroll');
+        const none = document.createElement('div'); none.className = 'clipNone'; none.style.display = 'none'; list.append(none);
+        filter.addEventListener('input', () => {
+          const q = filter.value.trim().toLowerCase();
+          let n = 0; items.forEach(it => { const v = !q || it.label.includes(q); it.show(v); n += v; });
+          none.textContent = 'No animation matches "' + filter.value.trim() + '"'; none.style.display = n ? 'none' : '';
+        });
+      }
       function syncAll(){ allBtn.textContent = items.some(it => it.playing) ? 'Pause all' : 'Play all'; }
       allBtn.onclick = () => { const any = items.some(it => it.playing); items.forEach(it => it.setPlaying(!any)); };
       $('clipStop').onclick = () => {
         items.forEach(it => it.setPlaying(false));
         mixer.stopAllAction(); restore();
-        items.forEach(it => { it.tl.value = 0; it.tv.textContent = '0.00s'; });
+        items.forEach(it => it.setTime(0));
       };
       ticks.unshift(dt => {
         if (!items.some(it => it.action.isScheduled())) return;
@@ -292,7 +320,7 @@
         bones.forEach(b => { if (hasOff(b)) b.quaternion.copy(b.userData.rest); });
         mixer.update(dt * +speed.value);
         bones.forEach(b => { if (hasOff(b)) b.quaternion.multiply(offQ(b)); });
-        items.forEach(it => { if (it.action.isScheduled()) { it.tl.value = it.action.time; it.tv.textContent = it.action.time.toFixed(2) + 's'; } });
+        items.forEach(it => { if (it.playing) it.setTime(it.action.time); });
       });
       items[0].setPlaying(true);
     }
