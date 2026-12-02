@@ -91,9 +91,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
             schemeHandler.localDirectory = nil
             switch url.pathExtension.lowercased() {
             case "spz":
-                // Gaussian splats: page and model served by the scheme handler (binary fetch, gunzip in the page)
+                // Gaussian splats: page and model served by the scheme handler (binary fetch, gunzip / zstd in the page)
+                guard let zstd = bundle.url(forResource: "fzstd.min", withExtension: "js") else { throw CocoaError(.fileNoSuchFile) }
                 schemeHandler.files = [
                     "index.html": (Data(try resource("splat", "html").utf8), "text/html"),
+                    "fzstd.min.js": (try Data(contentsOf: zstd), "application/javascript"),
                     "model.spz": (data, "application/octet-stream"),
                 ]
                 webView.load(URLRequest(url: URL(string: "\(PreviewSchemeHandler.scheme)://preview/index.html")!))

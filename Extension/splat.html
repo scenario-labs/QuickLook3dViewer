@@ -37,6 +37,7 @@
   <button id="reset">Reset view</button>
   <p class="small" id="help"></p>
 </div>
+<script src="fzstd.min.js"></script>
 <script>
 (async function(){
   const $ = id => document.getElementById(id);
@@ -56,13 +57,34 @@
       if (typeof DecompressionStream === 'undefined') throw new Error('gzip decompression is not available in this macOS version.');
       buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }
+    // SPZ v4: 32-byte "NGSP" header, [extension records], TOC of N x (compressed u64, uncompressed u64),
+    // then one ZSTD stream per attribute. Repack the core streams into the v1-3 layout decoded below.
+    const hv = new DataView(buf);
+    if (buf.byteLength >= 32 && hv.getUint32(0, true) === 0x5053474e && hv.getUint32(4, true) >= 4) {
+      await status('Decompressing…');
+      if (typeof fzstd === 'undefined') throw new Error('ZSTD decoder missing.');
+      const n = hv.getUint32(8, true), streams = hv.getUint8(15), toc = hv.getUint32(16, true);
+      if (streams < 5 || toc < 32 || toc + streams * 16 > buf.byteLength) throw new Error('corrupt SPZ v4 header.');
+      const parts = []; let off = toc + streams * 16, total = 16;
+      for (let k = 0; k < 5; k++) { // positions, alphas, colors, scales, rotations (SH not rendered)
+        const csize = Number(hv.getBigUint64(toc + k * 16, true)), usize = Number(hv.getBigUint64(toc + k * 16 + 8, true));
+        if (off + csize > buf.byteLength) throw new Error('truncated SPZ v4 stream.');
+        const out = fzstd.decompress(new Uint8Array(buf, off, csize), new Uint8Array(usize));
+        if (out.length !== usize) throw new Error('SPZ v4 stream size mismatch.');
+        parts.push(out); off += csize; total += usize;
+      }
+      const flat = new Uint8Array(total);
+      flat.set(new Uint8Array(buf, 0, 16)); flat[15] = 0;
+      let o = 16; for (const p of parts) { flat.set(p, o); o += p.length; }
+      buf = flat.buffer;
+    }
   } catch (e) { return fail('Unable to read this file: ' + e.message); }
 
   // ---------- decode SPZ (Niantic): header + positions, alphas, colors, scales, rotations, [SH] ----------
   const u8 = new Uint8Array(buf), dv = new DataView(buf);
   if (buf.byteLength < 16 || dv.getUint32(0, true) !== 0x5053474e) return fail('Unable to read this file: not an SPZ Gaussian splat file.');
   const version = dv.getUint32(4, true), N = dv.getUint32(8, true), shDegree = u8[12], fracBits = u8[13];
-  if (version < 1 || version > 3) return fail('Unsupported SPZ version ' + version + '.');
+  if (version < 1 || version > 4) return fail('Unsupported SPZ version ' + version + '.');
   const posBytes = version === 1 ? 6 : 9, rotBytes = version >= 3 ? 4 : 3;
   const P = 16, A = P + N * posBytes, C = A + N, S = C + N * 3, R = S + N * 3, end = R + N * rotBytes;
   if (end > buf.byteLength || N === 0) return fail('Unable to read this file: truncated or empty SPZ.');
