@@ -1,0 +1,376 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root{--panel:rgba(255,255,255,.82);--fg:#222;--muted:#777;--line:rgba(0,0,0,.12);--accent:#0a84ff}
+  @media (prefers-color-scheme: dark){:root{--panel:rgba(40,42,46,.85);--fg:#eee;--muted:#999;--line:rgba(255,255,255,.14)}}
+  html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(circle at 50% 40%,#f4f5f7,#d9dce1);font:12px -apple-system,sans-serif;color:var(--fg)}
+  @media (prefers-color-scheme: dark){html,body{background:radial-gradient(circle at 50% 40%,#3a3d42,#1c1d20)}}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  #msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--muted);pointer-events:none;text-align:center;padding:0 20px}
+  #bar{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center}
+  #bar .grp{display:flex;gap:4px;flex-wrap:wrap;padding:4px;border-radius:9px;background:var(--panel);border:1px solid var(--line);-webkit-backdrop-filter:blur(12px)}
+  #bar .grp:empty{display:none}
+  #bar .lbl{color:var(--muted);align-self:center;padding:0 4px}
+  button{font:12px -apple-system,sans-serif;padding:3px 8px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer}
+  button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  button kbd{font:10px ui-monospace,monospace;opacity:.55;margin-left:4px}
+  #panelBtn{position:absolute;top:10px;right:10px;font-weight:600;padding:5px 10px;border-radius:7px;background:var(--panel);-webkit-backdrop-filter:blur(12px)}
+  #panel{position:absolute;top:44px;right:10px;width:250px;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);-webkit-backdrop-filter:blur(12px);display:none}
+  #panel.open{display:block}
+  #panel dl{margin:0 0 8px;display:grid;grid-template-columns:auto 1fr;gap:3px 10px}
+  #panel dt{color:var(--muted)} #panel dd{margin:0;word-break:break-word}
+  label.check{display:flex;gap:5px;align-items:center;color:var(--muted);margin:6px 0}
+  .small{color:var(--muted);margin:8px 0 0;font-size:11px;line-height:1.4}
+</style></head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg">Loading…</div>
+<div id="bar"><div class="grp" id="exprs"></div><div class="grp" id="mouth"></div></div>
+<button id="panelBtn">LivLiv</button>
+<div id="panel">
+  <dl id="info"></dl>
+  <label class="check"><input type="checkbox" id="follow" checked> Follow the pointer</label>
+  <label class="check"><input type="checkbox" id="idle" checked> Breathing and blinking</label>
+  <label class="check" id="fullRow" style="display:none"><input type="checkbox" id="full"> Whole figure</label>
+  <p class="small" id="note"></p>
+</div>
+<script>
+(async function(){
+  const $ = id => document.getElementById(id);
+  const msg = $('msg');
+  const fail = t => { msg.textContent = t; msg.style.display = 'flex'; };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const num = (v, d) => (typeof v === 'number' && isFinite(v)) ? v : d;
+
+  // ---------- ZIP (PKWARE, stored or deflated; no ZIP64, no encryption) ----------
+  async function readZip(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('Not a ZIP archive.');
+    const n = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    if (n > 2048) throw new Error('Too many entries in the package.');
+    const dec = new TextDecoder(), entries = {};
+    for (let i = 0; i < n; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('Corrupt ZIP directory.');
+      const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+      const csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+      const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      const off = dv.getUint32(p + 42, true);
+      const name = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+      p += 46 + nl + el + cl;
+      if (name.endsWith('/') || (flags & 1)) continue;
+      if (/(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|\._[^/]*)(\/|$)/.test(name) || name.split('/').some(s => s === '..' || s === '.') || name.startsWith('/')) continue;
+      entries[name] = { method, csize, usize, off };
+    }
+    // a package whose files sit inside one folder
+    let prefix = '';
+    if (!entries['model.json']) {
+      const m = Object.keys(entries).find(k => /^[^/]+\/model\.json$/.test(k));
+      if (m) prefix = m.slice(0, m.indexOf('/') + 1);
+    }
+    async function read(name) {
+      const e = entries[prefix + name];
+      if (!e) return null;
+      const lh = e.off, start = lh + 30 + dv.getUint16(lh + 26, true) + dv.getUint16(lh + 28, true);
+      const raw = u8.subarray(start, start + e.csize);
+      if (e.method === 0) return raw;
+      if (e.method !== 8) throw new Error('Unsupported ZIP compression for ' + name);
+      if (typeof DecompressionStream === 'undefined') throw new Error('Deflate is not available in this macOS version.');
+      return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    }
+    return { read, has: name => !!entries[prefix + name] };
+  }
+
+  // ---------- load ----------
+  let zip, model;
+  try {
+    const r = await fetch('model.livliv');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    zip = await readZip(await r.arrayBuffer());
+    const mj = await zip.read('model.json');
+    if (!mj) throw new Error('model.json is missing.');
+    if (mj.length > 4 << 20) throw new Error('model.json is too large.');
+    model = JSON.parse(new TextDecoder().decode(mj));
+  } catch (e) { fail('Cannot open this LivLiv package: ' + e.message); return; }
+
+  if (model.format !== 'livliv-model' && model.format !== 'livemaker-puppet' && model.format != null) { fail('Not a LivLiv model.'); return; }
+  if (model.version > 4) { fail('This model needs a newer version of this viewer (format ' + model.version + ').'); return; }
+  const known = ['full_body'];
+  const missing = (model.requires || []).filter(f => !known.includes(f));
+  if (missing.length) { fail('This model needs features this viewer lacks: ' + missing.join(', ')); return; }
+  const layers = model.layers || [];
+  if (layers.length > 512 || !Array.isArray(model.canvas)) { fail('Unsupported model.'); return; }
+  const [CW, CH] = model.canvas;
+
+  const mime = n => /\.webp$/i.test(n) ? 'image/webp' : /\.jpe?g$/i.test(n) ? 'image/jpeg' : 'image/png';
+  const imgCache = {};
+  async function img(name) {
+    if (!name) return null;
+    if (name in imgCache) return imgCache[name];
+    const bytes = await zip.read(name);
+    if (!bytes) { imgCache[name] = null; return null; }
+    const blob = new Blob([bytes], { type: mime(name) });
+    let bmp;
+    try { bmp = await createImageBitmap(blob); }
+    catch (_) {
+      bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(blob); });
+    }
+    return (imgCache[name] = bmp);
+  }
+
+  const L = {}; // id -> layer, with decoded images
+  try {
+    msg.textContent = 'Loading ' + layers.length + ' layers…';
+    await Promise.all(layers.map(async l => {
+      l._img = await img(l.texture);
+      if (!l._img) throw new Error('missing texture ' + l.texture);
+      if (l.mask) l._mask = await img(l.mask);
+      if (l.frames) l._frames = await Promise.all(l.frames.map(img));
+      if (l.talk) l._talk = await img(l.talk);
+      if (l.brow_tex) l._browTex = await img(l.brow_tex);
+      L[l.id] = l;
+    }));
+  } catch (e) { fail('Cannot read the model: ' + e.message); return; }
+  msg.style.display = 'none';
+
+  // ---------- labels ----------
+  const lang = (navigator.language || 'en');
+  function pick(label, fallback) {
+    if (!label) return fallback;
+    const cand = [lang, lang.replace(/^zh-(TW|HK|MO)$/i, 'zh-Hant'), lang.split('-')[0], 'en', 'zh'];
+    for (const c of cand) if (label[c]) return String(label[c]);
+    const any = Object.values(label)[0];
+    return any ? String(any) : fallback;
+  }
+
+  // ---------- state ----------
+  const A = model.anchors || {}, rig = model.rig || {}, tune = model.tuning || {};
+  const head = A.head || { cx: CW / 2, cy: CH * .3, rx: CW * .2, ry: CW * .25 };
+  const neckY = num(A.neck_y, head.cy + head.ry);
+  const chest = A.chest || { cx: head.cx, cy: CH * .9, rx: CW * .3, ry: CH * .1 };
+  const exprs = model.expressions || [];
+  const exprA = {}; exprs.forEach(e => exprA[e.id] = 0);
+  const st = { expr: null, talk: false, viseme: null, mx: 0, my: 0, yaw: 0, pitch: 0, gx: 0, gy: 0,
+               blinkT: 2 + Math.random() * 3, blink: 0, hairX: 0, hairV: 0, lastHeadX: 0, ptr: false, ptrT: -99, follow: true, idle: true, full: false };
+
+  // UI
+  const exprBox = $('exprs'), mouthBox = $('mouth');
+  const exprBtns = {};
+  function setExpr(id) {
+    st.expr = st.expr === id ? null : id;
+    for (const k in exprBtns) exprBtns[k].classList.toggle('on', k === st.expr);
+  }
+  exprs.forEach((e, i) => {
+    const b = document.createElement('button');
+    b.textContent = pick(e.label, e.id);
+    const hk = e.hotkey || (i < 9 ? String(i + 1) : '');
+    if (hk) { const k = document.createElement('kbd'); k.textContent = hk; b.appendChild(k); b.dataset.hk = hk; }
+    b.onclick = () => setExpr(e.id);
+    exprBtns[e.id] = b; exprBox.appendChild(b);
+  });
+  const mouthLayer = layers.find(l => l.role === 'mouth' && l._frames);
+  const talkBtn = document.createElement('button');
+  const vBtns = {};
+  if (mouthLayer) {
+    talkBtn.textContent = 'Talk';
+    talkBtn.onclick = () => { st.talk = !st.talk; st.viseme = null; refreshMouth(); };
+    mouthBox.appendChild(talkBtn);
+    mouthLayer.visemes.forEach((v, i) => {
+      const b = document.createElement('button'); b.textContent = v.replace('_', ' ');
+      b.onclick = () => { st.talk = false; st.viseme = st.viseme === i ? null : i; refreshMouth(); };
+      vBtns[i] = b; mouthBox.appendChild(b);
+    });
+  }
+  function refreshMouth() {
+    talkBtn.classList.toggle('on', st.talk);
+    for (const i in vBtns) vBtns[i].classList.toggle('on', st.viseme === +i);
+  }
+  addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const b = Object.entries(exprBtns).find(([id]) => { const x = exprs.find(q => q.id === id); const i = exprs.indexOf(x); return (x.hotkey || (i < 9 ? String(i + 1) : '')) === e.key; });
+    if (b) setExpr(b[0]);
+    else if (e.key === 't' && mouthLayer) talkBtn.click();
+  });
+
+  // info panel
+  const info = $('info');
+  const meta = model.meta || {};
+  const rows = [['Name', model.name], ['Author', meta.author && meta.author.name], ['License', meta.license && (meta.license.id || meta.license.text)],
+    ['Profile', model.profile && [model.profile.id, model.profile.facing].filter(Boolean).join(', ')],
+    ['Canvas', CW + ' × ' + CH], ['Layers', String(layers.length)], ['Expressions', String(exprs.length)],
+    ['Made with', meta.generator && meta.generator.name], ['Format', 'LivLiv ' + (model.version || 3)]];
+  for (const [k, v] of rows) if (v) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = k; dd.textContent = v; info.append(dt, dd);
+  }
+  $('note').textContent = 'Preview of the rig: pointer-following head and gaze, breathing, blinking, expressions and mouth shapes. Head-turn key poses, soft parts and hair physics are not applied.';
+  $('panelBtn').onclick = () => $('panel').classList.toggle('open');
+  $('follow').onchange = e => { st.follow = e.target.checked; };
+  $('idle').onchange = e => { st.idle = e.target.checked; };
+  if (A.frame) { $('fullRow').style.display = 'flex'; $('full').onchange = e => { st.full = e.target.checked; }; }
+
+  // pointer -> head / gaze
+  const cv = $('c'), ctx = cv.getContext('2d');
+  addEventListener('pointermove', e => {
+    st.mx = clamp((e.clientX / innerWidth) * 2 - 1, -1.5, 1.5);
+    st.my = clamp((e.clientY / innerHeight) * 2 - 1, -1.5, 1.5);
+    st.ptr = true; st.ptrT = performance.now();
+  });
+
+  // ---------- drawing ----------
+  const roleOf = l => l.role || '';
+  const eyeCenterY = side => { const lid = L['lid_' + side] || layers.find(l => l.role === 'lid_' + side); return lid ? lid.y + lid.h / 2 : null; };
+  const tmp = document.createElement('canvas'), tctx = tmp.getContext('2d');
+
+  function draw(t, dt) {
+    const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+
+    // targets: pointer if recently moved, otherwise a slow idle wander
+    const idleT = t / 1000;
+    let tx = 0, ty = 0;
+    if (st.follow && st.ptr) { tx = st.mx; ty = st.my; }
+    else if (st.idle) { tx = Math.sin(idleT * .35) * .25; ty = Math.sin(idleT * .27 + 1) * .12; }
+    const k = 1 - Math.exp(-dt * 6);
+    st.yaw += (tx - st.yaw) * k; st.pitch += (ty - st.pitch) * k;
+    const kg = 1 - Math.exp(-dt * 14);
+    st.gx += (clamp(tx * 1.3, -1, 1) - st.gx) * kg; st.gy += (clamp(ty * 1.3, -1, 1) - st.gy) * kg;
+
+    // blink
+    if (st.idle) {
+      st.blinkT -= dt * (tune.blink == null ? 1 : Math.max(.1, tune.blink));
+      if (st.blinkT <= 0 && st.blink <= 0) { st.blink = 1e-3; }
+      if (st.blink > 0) { st.blink += dt / .16; if (st.blink >= 2) { st.blink = 0; st.blinkT = 2 + Math.random() * 4; } }
+    } else st.blink = 0;
+    const open = st.blink > 0 ? Math.abs(st.blink - 1) : 1; // 1 -> 0 -> 1
+
+    // expression fades
+    for (const id in exprA) { const goal = st.expr === id ? 1 : 0; exprA[id] = goal > exprA[id] ? Math.min(goal, exprA[id] + dt / .18) : Math.max(goal, exprA[id] - dt / .18); }
+    const exprMax = Math.max(0, ...Object.values(exprA));
+
+    // mouth frame
+    let vi = 0;
+    if (mouthLayer) {
+      const vs = mouthLayer.visemes;
+      const idx = n => Math.max(0, vs.indexOf(n));
+      if (st.talk) {
+        const step = Math.floor(t / 110), h = Math.sin(step * 12.9898) * 43758.5453; const r = h - Math.floor(h);
+        const seq = ['half', 'open', 'closed', 'round', 'open', 'wide', 'half', 'round_small', 'open', 'closed'];
+        vi = idx(seq[Math.floor(r * seq.length)]);
+      } else if (st.viseme != null) vi = st.viseme;
+      else vi = idx('closed');
+    }
+
+    // motion
+    const turn = num(tune.turn, 1), nod = num(tune.nod, 1);
+    const yawN = st.yaw * turn, pitchN = st.pitch * nod;
+    const breath = st.idle ? Math.sin(idleT * 1.9) * num(rig.breath, .25) * num(tune.breath, 1) : 0;
+    const headDx = yawN * head.rx * .16, headDy = pitchN * head.ry * .06 + breath * 1.5;
+    const headRot = yawN * .06 * num(rig.roll, .28) * 4 + (st.idle ? Math.sin(idleT * .6) * .006 : 0);
+    const bodyRot = yawN * .015 * num((rig.body || {}).roll, .08) * 6;
+    const hairHang = num(tune.hair, 1);
+    st.hairV += ((-(headDx - st.lastHeadX) / Math.max(dt, 1e-3)) * .00035 * hairHang - st.hairX * 60 - st.hairV * 7) * dt;
+    st.hairX = clamp(st.hairX + st.hairV * dt, -.06, .06); st.lastHeadX = headDx;
+
+    // view fit
+    let vx = 0, vy = 0, vw = CW, vh = CH;
+    if (st.full && A.frame) { /* whole canvas */ }
+    else if (A.frame) { [vx, vy] = A.frame; vw = A.frame[2] - A.frame[0]; vh = A.frame[3] - A.frame[1]; }
+    const pad = 70;
+    const s = Math.min(W / vw, (H - pad) / vh) * .96;
+    ctx.scale(dpr, dpr);
+    ctx.translate((W - vw * s) / 2 - vx * s, (H - pad - vh * s) / 2 + 18 - vy * s); ctx.scale(s, s);
+
+    const rot = (a, px, py) => { ctx.translate(px, py); ctx.rotate(a); ctx.translate(-px, -py); };
+    const bodyScale = 1 + breath * .006;
+    function groupTransform(g, depth) {
+      // body-level motion first, head motion on top of it
+      rot(bodyRot, chest.cx, chest.cy);
+      if (g !== 'body') {
+        ctx.translate(0, breath * 1.2);
+      } else {
+        ctx.translate(chest.cx, chest.cy); ctx.scale(bodyScale, bodyScale + breath * .004); ctx.translate(-chest.cx, -chest.cy);
+        return;
+      }
+      ctx.translate(headDx + yawN * (depth || 0) * head.rx * .22, headDy);
+      rot(headRot, head.cx, neckY);
+      if (g.startsWith('hair')) rot(st.hairX * (g === 'hair_front' ? .6 : 1), head.cx, num(A.hair_root_y, head.cy - head.ry * .5));
+    }
+
+    function drawEyeStack(l, side) {
+      const ay = eyeCenterY(side);
+      ctx.save();
+      if (ay != null) { ctx.translate(0, ay); ctx.scale(1, Math.max(open, .02)); ctx.translate(0, -ay); }
+      ctx.globalAlpha = open > .06 ? 1 : open / .06;
+      return ay;
+    }
+
+    for (const l of layers) {
+      const role = roleOf(l);
+      if (role === 'hole' || role === 'edge' || role === 'edge_wide') continue;
+      ctx.save();
+      groupTransform(l.group, l.depth);
+      let alpha = 1, image = l._img;
+      if (role === 'mouth') {
+        alpha = st.talk ? 1 : 1 - exprMax; image = l._frames[vi] || l._img;
+      } else if (role === 'expr') {
+        alpha = exprA[l.expression || l.param] || 0;
+        if (st.talk && l._talk) image = l._talk;
+        if (l._browTex && alpha > 0) { ctx.globalAlpha = alpha; ctx.drawImage(l._browTex, l.x, l.y, l.w, l.h); ctx.globalAlpha = 1; }
+      } else if (role === 'expr_brows') {
+        alpha = exprA[l.expression || l.param] || 0;
+      } else if (role === 'blush') {
+        alpha = 0; for (const id in (l.blush || {})) alpha += num(l.blush[id], 0) * (exprA[id] || 0);
+        alpha = clamp(alpha, 0, 1);
+      } else if (l.id === 'brows') {
+        // fades out with an expression that drew its own brows
+        let f = 0; for (const e of layers) if (e.role === 'expr' && e.brows === 'redrawn') f = Math.max(f, exprA[e.expression || e.param] || 0);
+        alpha = 1 - f;
+      } else if (l.show || l.hide) {
+        alpha = 1;
+        if (l.show) { let a = 0; for (const id in l.show) a = Math.max(a, num(l.show[id], 1) * (exprA[id] || 0)); alpha = a; }
+        if (l.hide) for (const id in l.hide) alpha *= 1 - num(l.hide[id], 1) * (exprA[id] || 0);
+      }
+      if (alpha > .003 && image) {
+        if (role === 'eye_L' || role === 'eye_R') {
+          drawEyeStack(l, role.slice(-1));
+          ctx.globalAlpha *= alpha; ctx.drawImage(image, l.x, l.y, l.w, l.h); ctx.restore();
+        } else if (role === 'iris_L' || role === 'iris_R' || role === 'shine_L' || role === 'shine_R') {
+          const side = role.slice(-1), eye = L[l.clip] || layers.find(e => e.role === 'eye_' + side);
+          const rng = l.range || [0, 0];
+          const ox = st.gx * num(rng[0], 0) * Math.min(1, num(tune.gaze, 1)), oy = st.gy * num(rng[1], 0) * Math.min(1, num(tune.gaze, 1));
+          if (eye && eye._mask) {
+            tmp.width = eye.w; tmp.height = eye.h; tctx.clearRect(0, 0, eye.w, eye.h);
+            tctx.drawImage(image, l.x - eye.x + ox, l.y - eye.y + oy, l.w, l.h);
+            tctx.globalCompositeOperation = 'destination-in'; tctx.drawImage(eye._mask, 0, 0, eye.w, eye.h); tctx.globalCompositeOperation = 'source-over';
+            drawEyeStack(l, side);
+            ctx.globalAlpha *= alpha; ctx.drawImage(tmp, eye.x, eye.y); ctx.restore();
+          } else { ctx.globalAlpha = alpha; ctx.drawImage(image, l.x + ox, l.y + oy, l.w, l.h); }
+        } else {
+          ctx.globalAlpha = alpha; ctx.drawImage(image, l.x, l.y, l.w, l.h);
+        }
+      }
+      ctx.restore();
+    }
+
+    // watermark requested by the package (plain text; the logo itself is not bundled)
+    const wm = meta.watermark;
+    if (wm && (wm.kind === 'text' || wm.kind === 'livliv')) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.font = '600 11px -apple-system,sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(128,128,128,.7)';
+      ctx.fillText(wm.kind === 'text' ? String(wm.text || '').slice(0, 24) : 'livliv.ai', W - 12, H - 52);
+    }
+  }
+
+  let last = performance.now();
+  (function loop(now) {
+    const dt = Math.min(.1, (now - last) / 1000); last = now;
+    try { draw(now, dt); } catch (e) { fail('Render error: ' + e.message); return; }
+    requestAnimationFrame(loop);
+  })(last);
+})();
+</script>
+</body></html>

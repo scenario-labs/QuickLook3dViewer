@@ -118,6 +118,13 @@ final class PreviewViewController: NSViewController, QLPreviewingController, WKN
                 ]
                 schemeHandler.localDirectory = url.deletingLastPathComponent()
                 webView.load(URLRequest(url: URL(string: "\(PreviewSchemeHandler.scheme)://preview/index.html")!))
+            case "livliv":
+                // LivLiv 2D character package (zip of model.json + textures): unzipped and drawn in the page
+                schemeHandler.files = [
+                    "index.html": (Data(try resource("livliv", "html").utf8), "text/html"),
+                    "model.livliv": (data, "application/octet-stream"),
+                ]
+                webView.load(URLRequest(url: URL(string: "\(PreviewSchemeHandler.scheme)://preview/index.html")!))
             case "vox":
                 // MagicaVoxel -> sprite stacking viewer (2D canvas)
                 let html = try resource("vox", "html").replacingOccurrences(of: "__MODEL_B64__", with: data.base64EncodedString())

@@ -1,6 +1,6 @@
 # GLB Quick Look
 
-Quick Look extension to preview `.glb` / `.gltf` / `.fbx` 3D models, Blender `.blend` scenes, MagicaVoxel `.vox` files, `.spz` Gaussian splats, Jupyter `.ipynb` notebooks and Markdown `.md` documents in the Finder (Space bar) and Spotlight.
+Quick Look extension to preview `.glb` / `.gltf` / `.fbx` 3D models, Blender `.blend` scenes, MagicaVoxel `.vox` files, `.spz` Gaussian splats, Jupyter `.ipynb` notebooks, LivLiv `.livliv` 2D characters and Markdown `.md` documents in the Finder (Space bar) and Spotlight.
 Everything is rendered locally (three.js r147 and other libraries bundled in `Extension/js`, no network access).
 
 | Without GLB Quick Look | With GLB Quick Look |
@@ -16,6 +16,7 @@ Everything is rendered locally (three.js r147 and other libraries bundled in `Ex
 | `.fbx` | Autodesk FBX (binary and ASCII) | Interactive 3D, with the **Rig** panel. Textures embedded in the file are shown, external ones are not |
 | `.blend` | Blender 2.80 to 5.x (uncompressed, gzip or zstd) | Interactive 3D of the active scene: meshes, transforms, collections, material colors and packed textures. Modifiers, curves, text and external textures are not applied |
 | `.vox` | MagicaVoxel | Pixel-art **sprite stacking** (one slice per layer): rotation, tilt, zoom, layer spacing, layer highlight |
+| `.livliv` | [LivLiv](https://github.com/livliv-dev/player) 2D character package (zip of `model.json` + layer textures) | Canvas 2D rig preview: head and gaze follow the pointer, breathing, blinking, expressions, mouth shapes / talk |
 | `.spz` | Niantic SPZ v1–v3 Gaussian splats | WebGL 2 splat renderer with **Walk** (inside scenes, e.g. World Labs) and **Orbit** modes |
 | `.ipynb` | Jupyter notebook (nbformat 3 and 4) | Rendered notebook: markdown, highlighted code, outputs (text with ANSI colors, images, HTML tables, errors) |
 | `.md`, `.markdown` | Markdown (GitHub flavored) | Rendered document: outline sidebar, highlighted code blocks, tables, task lists, GitHub alerts, front matter, **Source** toggle |
@@ -34,6 +35,7 @@ Not supported: Draco/meshopt-compressed glTF. `.usdz` is already previewed by ma
 - `Extension/vox.html`: `.vox` viewer in **sprite stacking**: the model is cut into one pixel-art slice per Z layer, then the slices are stacked and rotated (2D canvas, no WebGL).
   Drag to rotate (horizontal) and tilt (vertical), scroll to zoom, double-click to refit. The **Stack** panel sets rotation, tilt, zoom, layer spacing (explode the stack), highlights a layer and toggles the drop shadow.
   Only the first model of a multi-model `.vox` is shown.
+- `Extension/livliv.html`: `.livliv` character viewer (reads the zip in the page, draws the layers on a 2D canvas; no keyforms, soft parts or hair physics).
 - `Extension/splat.html`: `.spz` **Gaussian splat** viewer, a small self-contained WebGL 2 renderer (projected 2D Gaussians, depth sort in a Web Worker, front-to-back compositing).
   Scenes seen from inside open in **Walk** mode at the capture viewpoint; objects open in **Orbit** mode. Y-down scenes are flipped automatically.
   Walk: drag to look around, scroll or WASD/QE to move. Orbit: drag to orbit, scroll to zoom. Right-drag or Shift-drag pans, double-click resets. The **Splat** panel switches mode, flips, and sets field of view and splat scale.
@@ -42,7 +44,7 @@ Not supported: Draco/meshopt-compressed glTF. `.usdz` is already previewed by ma
   A Content Security Policy blocks every script coming from the notebook, and HTML is sanitized. Not rendered: LaTeX math (shown as source), interactive widgets, remote images.
 - `Extension/markdown.html`: Markdown viewer (bundled marked, same CSP and sanitizing as the notebook viewer). Outline sidebar built from the headings, syntax highlighting for common languages and diffs, GitHub alerts (`> [!NOTE]`), YAML/TOML front matter shown as a table, raw **Source** toggle.
   Not rendered: LaTeX math (shown as source), Mermaid diagrams (shown as code), remote images (no network), and images next to the file (the Quick Look sandbox only grants access to the previewed file; a placeholder shows their path).
-- `App/`: minimal host app (required to embed the extension). It also declares the types macOS doesn't know: `com.ephtracy.magicavoxel.vox`, `com.nianticlabs.spz`, `org.jupyter.ipynb`, and `org.blenderfoundation.blender.file` for Macs without Blender.
+- `App/`: minimal host app (required to embed the extension). It also declares the types macOS doesn't know: `com.ephtracy.magicavoxel.vox`, `com.nianticlabs.spz`, `org.jupyter.ipynb`, `ai.livliv.model`, and `org.blenderfoundation.blender.file` for Macs without Blender.
 
 ## Install
 

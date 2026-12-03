@@ -11,6 +11,11 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>UTImportedTypeDeclarations</key><array><dict>
+  <key>UTTypeIdentifier</key><string>ai.livliv.model</string>
+  <key>UTTypeDescription</key><string>LivLiv character model</string>
+  <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+  <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>livliv</string></array><key>public.mime-type</key><array><string>application/vnd.livliv.model+zip</string></array></dict>
+</dict><dict>
   <key>UTTypeIdentifier</key><string>com.ephtracy.magicavoxel.vox</string>
   <key>UTTypeDescription</key><string>MagicaVoxel model</string>
   <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.3d-content</string></array>
